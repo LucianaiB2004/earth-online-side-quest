@@ -11,9 +11,20 @@ import {
   testConnection,
 } from "./lib/ai";
 import { loadBulletin, bulletinTitle } from "./lib/feed";
+import {
+  pickLocalQuest,
+  localQuestCount,
+  type LocalTheme,
+} from "./lib/localQuests";
 import WorldClock from "./WorldClock";
 
+// 单文件版会把素材以 data URI 注入 __EARTH_ONLINE_ASSETS__；常规部署走相对路径
 const asset = (name: string) =>
+  (
+    globalThis as {
+      __EARTH_ONLINE_ASSETS__?: Record<string, string>;
+    }
+  ).__EARTH_ONLINE_ASSETS__?.[name] ??
   `${import.meta.env.BASE_URL}assets/${name}.webp`;
 const badges: Record<Attribute, string> = {
   幸运: "luck",
@@ -52,6 +63,7 @@ export default function App() {
   const [feedError, setFeedError] = useState("");
   const [elapsed, setElapsed] = useState(0);
   const [questSource, setQuestSource] = useState("");
+  const [questIsLocal, setQuestIsLocal] = useState(false);
   const [preferences, setPreferences] = useState(false);
   const [animateScene, setAnimateScene] = useState(true);
   const [quote, setQuote] = useState(0);
@@ -106,23 +118,49 @@ export default function App() {
     setPhase("offered");
     setTab("quest");
   };
-  const makeQuest = (event?: WorldEvent, theme?: string) => {
-    if (!config.apiKey.trim()) {
-      setNotice("请先配置 API 密钥，再点击入口生成专属小任务。");
+  const makeQuest = (event?: WorldEvent, theme?: string, localTheme?: LocalTheme) => {
+    const configured = !!config.apiKey.trim();
+    // 关联具体新闻的支线只能由 AI 结合新闻生成，本地案例做不到这点
+    if (event && !configured) {
+      setNotice("由日报生成支线需要 AI：先配置密钥。不配置也可以直接用内置案例体验。");
       setSettings(true);
       return;
     }
-    void run("正在发现你的支线", async (signal) => {
-      try {
-        const q = await generateQuest(config, theme ? `${theme}。玩家偏好：${interests}` : interests, event, { signal });
-        if (!signal.aborted) { showQuest(q); setQuestSource(`${PROVIDERS[config.provider].name} · ${config.model}`); }
-      } catch (e) {
+    void run(
+      configured ? "正在发现你的支线" : "正在翻开今天的支线",
+      async (signal) => {
+        if (configured) {
+          try {
+            const q = await generateQuest(
+              config,
+              theme ? `${theme}。玩家偏好：${interests}` : interests,
+              event,
+              { signal },
+            );
+            if (!signal.aborted) {
+              showQuest(q);
+              setQuestSource(`${PROVIDERS[config.provider].name} · ${config.model}`);
+              setQuestIsLocal(false);
+            }
+            return;
+          } catch (e) {
+            if (signal.aborted) return;
+            // AI 失败不替换当前任务，只提示，由玩家决定是否重试
+            setNotice(
+              `${e instanceof Error ? e.message : "AI 暂时不可用。"} 原任务已保留，请重新尝试。`,
+            );
+            return;
+          }
+        }
+        // 未配置密钥：从 30 条内置案例中随机挑一条，玩法与 AI 生成完全一致
+        await new Promise((resolve) => setTimeout(resolve, 420));
         if (signal.aborted) return;
-        setNotice(
-          `${e instanceof Error ? e.message : "AI 暂时不可用。"} 原任务已保留，请重新尝试。`,
-        );
-      }
-    });
+        const local = pickLocalQuest(localTheme, quest?.title);
+        showQuest(local);
+        setQuestSource(`内置案例 · ${localQuestCount} 条可随机`);
+        setQuestIsLocal(true);
+      },
+    );
   };
   const fetchNews = async () => {
     if (feedRequest.current) return;
@@ -241,11 +279,11 @@ export default function App() {
                   ? "AI 已连接"
                   : config.apiKey
                     ? "API 待验证"
-                    : "尚未配置 AI"}
+                    : "内置案例模式"}
                 <small>
                   {config.apiKey
                     ? PROVIDERS[config.provider].name
-                    : "配置密钥，生成专属小任务"}
+                    : `可直接体验 · ${localQuestCount} 条案例`}
                 </small>
               </div>
               <button aria-label="配置 AI" onClick={() => setSettings(true)}>
@@ -339,7 +377,9 @@ export default function App() {
                     </span>
                     <span>
                       {quest
-                        ? `AI 生成 · ${questSource}`
+                        ? questIsLocal
+                          ? questSource
+                          : `AI 生成 · ${questSource}`
                         : "等待触发"}
                     </span>
                   </div>
@@ -371,7 +411,11 @@ export default function App() {
                         >
                           <span>✦</span> 生成今日支线 <span>→</span>
                         </button>
-                        <small>约 1–15 分钟 · 零花费 · 按你的节奏来</small>
+                        <small>
+                          {config.apiKey.trim()
+                            ? `约 1–15 分钟 · 零花费 · 由 ${PROVIDERS[config.provider].name} 生成`
+                            : `约 1–15 分钟 · 零花费 · 无需密钥，从 ${localQuestCount} 条内置案例随机`}
+                        </small>
                       </div>
                       <div className="quest-art">
                         <img
@@ -544,16 +588,19 @@ export default function App() {
                     {
                       icon: "life-exploration",
                       name: "生活探索",
+                      theme: "explore" as LocalTheme,
                       interest: "生活探索主题：发现身边的新路线、新角落或日常物品的新细节，生成一个简单现实探索任务",
                     },
                     {
                       icon: "sensory-experience",
                       name: "感知体验",
+                      theme: "sense" as LocalTheme,
                       interest: "感知体验主题：通过声音、光线、触感等观察当下，生成一个安静专注的感官体验任务",
                     },
                     {
                       icon: "creative-surprise",
                       name: "创造一点意外",
+                      theme: "create" as LocalTheme,
                       interest: "创造一点意外主题：用手边物品或一句话做微型创作，生成一个有趣的小创意任务",
                     },
                   ].map((item) => (
@@ -561,13 +608,15 @@ export default function App() {
                       key={item.name}
                       disabled={!!busy}
                       onClick={() => {
-                        makeQuest(undefined, item.interest);
+                        makeQuest(undefined, item.interest, item.theme);
                       }}
                     >
                       <img src={asset(item.icon)} alt="" />
                       <span>
                         <strong>{item.name}</strong>
-                        <small>点击生成主题任务</small>
+                        <small>
+                          {config.apiKey.trim() ? "点击生成主题任务" : "内置案例 · 随机一条"}
+                        </small>
                       </span>
                       <b>›</b>
                     </button>
@@ -760,7 +809,7 @@ export default function App() {
             </button>
           </div>
           <p className="setup-intro">
-            选择服务商，获取密钥后粘贴到这里，即可开始。模型和接口地址已为你配好。
+            不填密钥也能直接体验：会从内置的 {localQuestCount} 条案例里随机。填入密钥后，支线改由 AI 按你的偏好现写。
           </p>
           <label className="field">
             AI 服务商

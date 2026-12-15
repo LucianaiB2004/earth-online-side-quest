@@ -17,6 +17,11 @@ export function readBulletin(data: unknown): { events: WorldEvent[]; fetchedAt: 
   return {events,fetchedAt:value.fetchedAt};
 }
 export async function loadBulletin(signal?: AbortSignal) {
+  // 单文件版不支持外部请求，改用构建时内联的日报快照
+  const inline = (
+    globalThis as { __EARTH_ONLINE_FEED__?: unknown }
+  ).__EARTH_ONLINE_FEED__;
+  if (inline) return readBulletin(inline);
   const response = await fetch(`${import.meta.env.BASE_URL}daily-news.json`, {signal: signal ?? AbortSignal.timeout(15000),cache:'no-store',credentials:'omit'});
   if (!response.ok) throw new Error('日报暂时无法获取，请稍后刷新或直接访问 AIHOT。');
   return readBulletin(await response.json());
