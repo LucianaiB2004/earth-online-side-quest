@@ -2,6 +2,8 @@
 import json
 import re
 import html
+import gzip
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
@@ -30,10 +32,26 @@ class Directory(HTMLParser):
 def plain(value):
     return html.unescape(re.sub(r'<[^>]+>', ' ', value or '')).strip()
 
+def fetch_feed():
+    # AIHOT rejects identity encoding with HTTP 406 and only sends gzip or brotli.
+    request = urllib.request.Request(URL, headers={
+        'User-Agent': 'EarthOnline/1.0 RSS reader',
+        'Accept': 'application/rss+xml, application/xml, text/xml, */*',
+        'Accept-Encoding': 'gzip',
+    })
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            payload = response.read(2_000_000)
+            encoding = (response.headers.get('Content-Encoding') or '').lower()
+    except urllib.error.HTTPError as error:
+        detail = error.read(2000).decode('utf-8', errors='replace')
+        raise SystemExit(f'AIHOT RSS request failed: HTTP {error.code} {error.reason}\n{detail}') from error
+    if 'gzip' in encoding or payload[:2] == b'\x1f\x8b':
+        payload = gzip.decompress(payload)
+    return ET.fromstring(payload)
+
 def sync():
-    request = urllib.request.Request(URL, headers={'User-Agent': 'EarthOnline/1.0 RSS reader'})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        root = ET.fromstring(response.read(2_000_000))
+    root = fetch_feed()
     items = []
     for item in root.findall('./channel/item')[:30]:
         url = item.findtext('link', '')
