@@ -16,6 +16,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      feed_status: ${{ steps.sync.outputs.feed_status }}
     permissions:
       contents: read
     steps:
@@ -32,19 +34,34 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      # 522/5xx/timeouts are retried, then the last good snapshot is reused.
+      # feed_status is fresh or cached only when public/daily-news.json is safe to publish.
+      # unavailable skips the deploy so the live site is left in place and the run stays green.
       - name: Sync AIHOT daily RSS without AI
+        id: sync
+        timeout-minutes: 5
+        env:
+          FEED_FALLBACK_URL: https://lucianaib2004.github.io/earth-online-side-quest/daily-news.json
         run: python scripts/sync-feed.py
+      - name: Test feed sync failure handling
+        run: python -m unittest discover -s scripts -p 'test_*.py' -v
       - name: Run unit tests
         run: npm test
+      - name: Require feed snapshot before publish
+        if: steps.sync.outputs.feed_status == 'fresh' || steps.sync.outputs.feed_status == 'cached'
+        run: test -s public/daily-news.json
       - name: Build static site
+        if: steps.sync.outputs.feed_status == 'fresh' || steps.sync.outputs.feed_status == 'cached'
         run: npm run build
       - name: Upload Pages artifact
+        if: steps.sync.outputs.feed_status == 'fresh' || steps.sync.outputs.feed_status == 'cached'
         uses: actions/upload-pages-artifact@v3
         with:
           path: dist
 
   deploy:
     needs: build
+    if: needs.build.outputs.feed_status == 'fresh' || needs.build.outputs.feed_status == 'cached'
     runs-on: ubuntu-latest
     permissions:
       pages: write

@@ -12,7 +12,7 @@
 
 来源为用户指定的 [AIHOT 日报 RSS](https://aihot.news/feed/daily.xml)，每天北京时间08:00发布，保留最近30期。标题、首段摘要、发布日期和链接直接来自 RSS，不经过模型改写。提供全部、今日、往期筛选、刷新及阅读入口。
 
-该 RSS 未提供浏览器跨域读取许可，因此 GitHub Actions 每小时第17分钟及代码推送时，以 Python 标准库同步为站内 daily-news.json，随静态页面部署。页面每五分钟检查，也可手动刷新；不消耗模型额度，不引入代理服务或数据库。定时任务可能延迟，展示实际同步时间，超过两小时标记延迟。同步失败会让工作流失败，保留上一次已发布站点，不伪造最新数据。
+该 RSS 未提供浏览器跨域读取许可，因此 GitHub Actions 每小时第17分钟及代码推送时，以 Python 标准库同步为站内 daily-news.json，随静态页面部署。页面每五分钟检查，也可手动刷新；不消耗模型额度，不引入代理服务或数据库。定时任务可能延迟，展示实际同步时间，超过两小时标记延迟。上游若返回 522、其他 5xx 或连接超时，同步会重试；仍失败则沿用本机已有快照，或回退到当前 Pages 上一次发布的 daily-news.json，且不改写其同步时间。没有任何可用快照时跳过本次发布，工作流仍记为成功，从而保留上一次已发布站点、不再因上游宕机发送失败邮件，也不伪造最新数据。
 
 更新频率为每日发布、每小时同步，不是逐秒新闻推送。内容由来源方提供，本站未独立核实所有事实。仅在用户点击关联支线时，将该期标题和摘要交给所选模型生成一个小任务。世界区域已移除模型搜索及新闻游戏化改写。严重伤亡等内容的关键词拦截仅为辅助，生成仍遵循安全提示。
 
@@ -47,13 +47,14 @@ Node.js 22、Python 3.12（只同步公开 RSS，无额外 Python 依赖）。
 npm ci
 python scripts/sync-feed.py
 npm run dev
+python -m unittest discover -s scripts -p 'test_*.py'
 npm test
 npm run build
 ```
 
 构建执行 TypeScript 检查并输出 dist。public/daily-news.json 是生成文件，不提交仓库，不包含用户数据。Vite 使用相对资源路径，支持 GitHub Pages 仓库子路径。
 
-.github/workflows/deploy.yml 在 main 推送、手动触发及每小时定时触发时执行 RSS 同步、单元测试、构建和 Pages 部署。Pages 来源设为 GitHub Actions，不需要模型密钥。cron 为每小时第17分钟；GitHub 可能延迟或因长期无活动停用定时任务，界面同步时间会反映数据陈旧状态。
+.github/workflows/deploy.yml 在 main 推送、手动触发及每小时定时触发时执行 RSS 同步、Python 与前端单元测试、构建和 Pages 部署。只有拿到新鲜日报或一份仍可用的缓存快照时才会发布；上游 522、5xx 或超时不会让工作流失败。Pages 来源设为 GitHub Actions，不需要模型密钥。cron 为每小时第17分钟；GitHub 可能延迟或因长期无活动停用定时任务，界面同步时间会反映数据陈旧状态。
 
 功能验收使用发布后的站点；构建成功不等于真实模型调用成功。首次体验报告保存在本地 docs/qa/2026-10-18-live-user-test/REPORT.md，针对更新前版本。退役浏览器测试与旧验收已移入 docs/archive/early-development，不能作为当前版通过证据；e2e/ 仅保留时钟与设置检查。
 
